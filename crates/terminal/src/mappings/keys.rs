@@ -81,6 +81,8 @@ pub(crate) fn to_esc_str(
         ("back", TerminalModifiers::None) => Some("\x7f"),
         ("insert", TerminalModifiers::None) => Some("\x1b[2~"),
         ("delete", TerminalModifiers::None) => Some("\x1b[3~"),
+        // Shells read `ESC d` as kill-word, the forward counterpart of alt-backspace.
+        ("delete", TerminalModifiers::Alt) => Some("\x1bd"),
         ("pageup", TerminalModifiers::None) => Some("\x1b[5~"),
         ("pagedown", TerminalModifiers::None) => Some("\x1b[6~"),
         ("f1", TerminalModifiers::None) => Some("\x1bOP"),
@@ -323,6 +325,28 @@ mod test {
         assert_eq!(
             to_esc_str(&shift_end, none, false),
             Some("\x1b[1;2F".into())
+        );
+    }
+
+    #[test]
+    fn test_alt_delete_kills_word_forward() {
+        let alt_delete = Keystroke::parse("alt-delete").unwrap();
+        for option_as_meta in [false, true] {
+            assert_eq!(
+                to_esc_str(&alt_delete, Modes::NONE, option_as_meta),
+                Some("\x1bd".into())
+            );
+        }
+
+        let alt_backspace = Keystroke::parse("alt-backspace").unwrap();
+        assert_eq!(
+            to_esc_str(&alt_backspace, Modes::NONE, false),
+            Some("\x1b\x7f".into())
+        );
+        let delete = Keystroke::parse("delete").unwrap();
+        assert_eq!(
+            to_esc_str(&delete, Modes::NONE, false),
+            Some("\x1b[3~".into())
         );
     }
 
