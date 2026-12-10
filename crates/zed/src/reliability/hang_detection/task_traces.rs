@@ -22,6 +22,13 @@ pub fn save_any(main_thread_id: ThreadId) -> Option<PathBuf> {
         })
         .collect::<Vec<_>>();
 
+    // Without task tracing, only the tasks running at this moment are recorded, so a
+    // hang that already ended leaves no record of itself. A file in which every
+    // thread is empty says nothing about the hang.
+    if !has_recorded_timings(&thread_timings) {
+        return None;
+    }
+
     let Some(timings) = serde_json::to_string(&thread_timings)
         .context("hang timings serialization")
         .log_err()
@@ -44,6 +51,10 @@ pub fn save_any(main_thread_id: ThreadId) -> Option<PathBuf> {
     }
 }
 
+fn has_recorded_timings(threads: &[SerializedThreadTaskTimings]) -> bool {
+    threads.iter().any(|thread| !thread.timings.is_empty())
+}
+
 pub fn cleanup_old_hang_traces() {
     if let Ok(entries) = std::fs::read_dir(paths::hang_traces_dir()) {
         let mut files: Vec<_> = entries
@@ -63,5 +74,55 @@ pub fn cleanup_old_hang_traces() {
                 std::fs::remove_file(entry.path()).log_err();
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui::{SerializedLocation, SerializedTaskTiming};
+
+    use super::*;
+
+    fn thread(
+        name: Option<&str>,
+        thread_id: u64,
+        timing_count: usize,
+    ) -> SerializedThreadTaskTimings {
+        SerializedThreadTaskTimings {
+            thread_name: name.map(str::to_string),
+            thread_id,
+            timings: (0..timing_count)
+                .map(|index| SerializedTaskTiming {
+                    location: SerializedLocation {
+                        file: "crates/project/src/lsp_store.rs".into(),
+                        line: 554,
+                        column: 33,
+                    },
+                    start: index as u128 * 1_000,
+                    duration: 383_451_800,
+                })
+                .collect(),
+        }
+    }
+
+    #[test]
+    fn test_no_threads_have_no_recorded_timings() {
+        assert!(!has_recorded_timings(&[]));
+    }
+
+    #[test]
+    fn test_threads_without_timings_have_no_recorded_timings() {
+        let threads = [thread(None, 1, 0), thread(Some("main"), 2, 0)];
+        assert!(!has_recorded_timings(&threads));
+    }
+
+    #[test]
+    fn test_one_recorded_timing_is_enough() {
+        let threads = [
+            thread(None, 1, 0),
+            thread(Some("main"), 2, 1),
+            thread(None, 3, 0),
+        ];
+        assert!(has_recorded_timings(&threads));
     }
 }
